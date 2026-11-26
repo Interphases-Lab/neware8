@@ -142,11 +142,13 @@ def test_controls_wait_for_the_state_change(tmp_path):
                 ADDRESS, Control.JUMP, expected_test_id=test_id, destination_step=3
             )
             assert client.snapshot.get(ADDRESS).step_id == 3
-            fake.finish(1, 1)
-            await wait_state(client, ChannelState.FINISHED)
-            await client.control(ADDRESS, Control.CLEAR_FLAG, expected_test_id=test_id)
+            await client.control(ADDRESS, Control.STOP, expected_test_id=test_id)
             with pytest.raises(StateError, match="TestID changed"):
                 await client.control(ADDRESS, Control.CLEAR_FLAG, expected_test_id=test_id + 1)
+            await client.control(ADDRESS, Control.CLEAR_FLAG, expected_test_id=test_id)
+            assert client.snapshot.get(ADDRESS).state == ChannelState.FINISHED
+            with pytest.raises(StateError, match="does not apply to a finish channel"):
+                await client.control(ADDRESS, Control.CLEAR_FLAG, expected_test_id=test_id)
 
     run(check())
 
@@ -406,6 +408,20 @@ def test_silent_controller_is_dropped_so_it_can_reconnect(tmp_path):
         for fake in (first, second):
             await fake.close()
         await client.close()
+
+    run(check())
+
+
+def test_a_test_that_finished_on_a_protection_leaves_the_channel_startable(tmp_path):
+    async def check():
+        async with connected(tmp_path) as (client, fake):
+            first = await client.start(Recipe(XML), ADDRESS)
+            await wait_state(client, ChannelState.RUNNING)
+            fake.finish_protected(1, 1, alarm=501)
+            await wait_state(client, ChannelState.FINISHED_PROTECTED)
+            second = await client.start(Recipe(XML), ADDRESS)
+            await wait_state(client, ChannelState.RUNNING)
+            assert second.test_id != first.test_id
 
     run(check())
 

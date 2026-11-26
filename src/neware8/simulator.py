@@ -20,13 +20,16 @@ never observed on hardware are the simulator's own choices and are marked below:
   voltage, current and capacity end conditions of the recipe subset. Each executed Cycle
   jump increases the cycle index; the step-change counter wraps at 256.
 * Protections of every active step: voltage upper and lower, current upper and lower and
-  capacity upper, after the step's protection delay. A trip stops the channel as protected
-  with alarm 67, 68, 69, 70 or 733 (catalogue codes chosen by the simulator).
+  capacity upper, after the step's protection delay. A trip leaves the channel beeping
+  (protected with the buzzer sounding, work type 0x430), as the BTS82 reports a voltage-limit
+  trip (docs/protocol/evidence.md), with alarm 67, 68, 69, 70 or 733 (catalogue codes chosen by
+  the simulator).
 * Recording: the first record of a test, then by the step's recording interval, voltage and
   current changes, and a record when a step ends or a protection trips. History is held in a
   log that outlives connections, as on the device.
 * Stop freezes the test; Continue resumes it with a restarted step timer; Clear Flag turns a
-  stopped or protected channel finished and keeps its alarm code; Jump starts another step.
+  stopped, protected or beeping channel finished and keeps its alarm code; Jump starts another
+  step.
 * Simulated time runs `time_scale` times faster than wall-clock time, also while no client is
   connected. Status uploads follow the upload interval in wall-clock seconds unless
   `status_period_s` is given.
@@ -53,6 +56,7 @@ logger = logging.getLogger(__name__)
 
 FINISHED, RUNNING, STOPPED, PROTECTED = 0x00, 0x10, 0x20, 0x30
 """Base work types of the status and history records (see measurements.channel_state)."""
+BEEP = PROTECTED | 4 << 8
 
 VOLTAGE_UPPER_ALARM = 67
 VOLTAGE_LOWER_ALARM = 68
@@ -570,13 +574,13 @@ class SimulatedController:
             if ch is None or not ch.program:
                 continue
             if frame.extended:  # Clear Flag: the alarm code stays reported
-                if ch.work_type in (STOPPED, PROTECTED):
+                if ch.work_type in (STOPPED, PROTECTED, BEEP):
                     ch.work_type = FINISHED
             elif frame.command == Short.STOP:
                 if ch.work_type == RUNNING:
                     ch.work_type, ch.current_a = STOPPED, 0.0
             elif frame.command == Short.CONTINUE:
-                if ch.work_type in (STOPPED, PROTECTED):
+                if ch.work_type in (STOPPED, PROTECTED, BEEP):
                     ch.work_type, ch.alarm = RUNNING, 0
                     ch.step_time_ms = ch.recorded_at_ms = 0.0  # the step timer restarts
             elif frame.command == Short.JUMP and selection.step is not None:
@@ -663,7 +667,7 @@ class SimulatedController:
             remaining_ms -= duration
             alarm = self._tripped(ch)
             if alarm:
-                ch.work_type, ch.alarm, ch.current_a = PROTECTED, alarm, 0.0
+                ch.work_type, ch.alarm, ch.current_a = BEEP, alarm, 0.0
                 self._record(ch)
                 return
             if self._ended(ch):

@@ -66,9 +66,9 @@ parallel channels (whose range the manufacturer widens) are not supported.
 
 - complete discovery
 - a status within `upload_interval_raw * missed_upload_intervals` seconds
-- a finished target channel
+- a finished target channel: `finish`, or `finish_protect` (a test that ended on a protection), as the manufacturer client's `WorkType.AllowStart` admits both
 
-A retained diagnostic code on a finished target does not prevent starting; it remains available in status. Other active channels must have profiles, fresh status, no unresolved alarms and distinct physical IDs; a test started elsewhere is assumed to use the channel's profile. Download replies must match the requested GUID, target and fragment. The device-assigned TestID is registered with the sink in the Start reply, before any later frame is read, so history of the new test cannot arrive before the sink knows it.
+A retained diagnostic code on a finished target does not prevent starting; it remains available in status. Other active channels (not finished) must have profiles, fresh status, no unresolved alarms and distinct physical IDs; a test started elsewhere is assumed to use the channel's profile. Download replies must match the requested GUID, target and fragment. The device-assigned TestID is registered with the sink in the Start reply, before any later frame is read, so history of the new test cannot arrive before the sink knows it.
 
 `await client.start_many(recipe, addresses)` sends one masked start for distinct channels in the same unit. Every channel's profile is validated and must compile to the same native program; different programs or units are rejected before any write. Each channel gets its own controller-assigned TestID, returned in input order. Masks are covered by synthetic handshake tests; multi-channel hardware acceptance remains outstanding. The API acknowledges the native sequence; callers confirm live status separately.
 
@@ -79,13 +79,13 @@ Starts awaiting matching status reserve their physical channels. A status that r
 `await client.control(address, Control.STOP, expected_test_id=observed_test_id)` stops the selected channel, whichever client started its test. Clear Flag, Continue and Jump use the same channel-addressed API:
 
 - The latest channel report from the active connection must have a matching TestID. An identity change aborts the command instead of targeting a replacement test.
-- `Control.CONTINUE`, `Control.CLEAR_FLAG` and `Control.JUMP` use their established state preconditions. Jump also requires `destination_step=...`, an existing step in that test's program.
-- Clear Flag completes on a matching successful ACK; its reported diagnostic is retained. Other controls require the ACK and a same-TestID status transition.
+- Each control applies in the states the manufacturer client offers it in (`Common.WorkType`, `neware8-reverse-engineering/analysis/il/common_analysis.il`): Stop on a running channel without an alarm; Continue on `stop`, `protect`, `pause`, `beep` and `reserved_pause`; Clear Flag on `stop`, `protect`, `pause`, `beep`, `wait_timeout` and `reserved_pause` (`neware8.CLEARABLE_STATES`), never on a finished channel (`neware8.FINISHED_STATES`); Jump on a running channel. Jump also requires `destination_step=...`, an existing step in that test's program.
+- Every control requires the ACK and a later same-TestID status showing its effect: stopped, running, the jump's step, or finished after Clear Flag. A finished channel keeps reporting the alarm it ended on.
 - Channel controls have no report-age cutoff, but missing reports and disconnected sessions still prevent control.
 
-Start readiness and control checks use decoded manufacturer states, including valid flagged and extended representations. Jump to End can complete on a finished observation at the requested step with step type End; it still requires the matching successful ACK, an unchanged TestID and no alarm. Stop and Continue retain the measurement; Clear Flag changes stopped to finished. There is no separate invented Pause command.
+Start readiness and control checks use decoded manufacturer states, including valid flagged and extended representations. Jump to End can complete on a finished observation at the requested step with step type End; it still requires the matching successful ACK, an unchanged TestID and no alarm. Stop and Continue retain the measurement; Clear Flag ends the test: the channel reports `finish` with the same TestID (observed from `stop` in the capture `stop_continue_stop_clear_flag`). There is no separate invented Pause command.
 
-Continue resumes a stopped, protected, paused or beeping test on the same channel, as the manufacturer client allows; TestID, step, cycle, counters and recording carry on. After a protection stop the channel shows an alarm, and Continue requires that code explicitly:
+Continue resumes a stopped, protected, paused or beeping test on the same channel, as the manufacturer client allows; TestID, step, cycle, counters and recording carry on. A protection trip leaves the channel beeping (`beep`: the protected state with the buzzer sounding) with an alarm code; the capture `aurora_buzzer_alarm` shows a voltage-limit trip (alarm 390) reported that way. A tripped test is ended with Clear Flag; Stop does not apply to it. Continue requires the alarm code explicitly:
 
     status = client.snapshot.get(address)
     await client.control(address, Control.CONTINUE, expected_test_id=status.test_id,

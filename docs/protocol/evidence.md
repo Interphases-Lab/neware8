@@ -43,6 +43,10 @@ rea_followup_20261106.md`).
 | Download | fragmenting at 1000 bytes, result codes | multipart download on hardware |
 | History | record kinds, tokens as byte positions, resend from a token, reconnect skips in-flight batches (observed once), resend of unacknowledged batches | retention limits, file rollover, window size and resend interval on firmware, behaviour for an expired position on firmware |
 | Continue after protection | manufacturer client allows it (plain `14`); time freezes while stopped (observed) | firmware behaviour on a protected channel |
+| Protection trip | reported as `beep` (work type `0x430`) with the alarm code, observed for alarm 390 in `aurora_buzzer_alarm` | whether other protections report `protect` instead |
+| Clear Flag | `stop` → `finish`, same TestID, within one upload (`stop_continue_stop_clear_flag`); allowed states from `WorkType.AllowClearFlag` | effect on `beep`, `pause`, `wait_timeout` and `reserved_pause` on firmware; whether the alarm code stays reported |
+| `finish_protect` | `WorkType.AllowStart` offers Start, as on `finish`; the manufacturer client has no Clear Flag for it, only Reset Alarm | the controller accepting a start on it |
+| Reset Alarm | client request `0077` Get/`0078` Set SL Status: per channel `unit:u8, channel:u8, alarm:u8`, `FreeAlarm` writes `0x10`; the manufacturer server handles it as SL status (`CClientBgs::OmCmdSetSLStatus`, `CMiddleBTS70::OnClientSetSLStatus70`), the name of short `04`/`05`; offered on `protect`, `beep`, `wait_timeout`, `finish_protect` (`WorkType.AllowResetAlarm`) | the controller-side payload; whether it changes the work type or only silences the buzzer and light. Not implemented |
 | Move, Modify Step | payloads and continue types decoded (`neware8-reverse-engineering/analysis/rea_followup_20261106.md`) | not implemented; untested |
 | History Continue | needs the run's ES state file, which only BTS-Plus controllers produce; our firmware also lacks capability bit 23 | not available on this controller, even in the manufacturer software |
 | Status header | a data pointer field, value 1 | its meaning |

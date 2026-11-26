@@ -110,9 +110,12 @@ continue-cutoff delay, CCCV zero-current protection and capacity-retention cycle
 | short `6F` Jump | `mask:u64, step:u8` | mask |
 
 The unit byte selects the unit. Stop keeps the TestID and times; Continue resumes; Clear
-Flag turns a stopped or protected channel into finished. The manufacturer client
-(`WorkType.AllowContinue`) offers Continue for stopped, protected, paused, beeping and
-reserve-paused channels and sends the plain `14` in every case. Test time freezes while a
+Flag ends the test: the channel reports finished with the same TestID. The manufacturer
+client (`WorkType.AllowContinue`) offers Continue for stopped, protected, paused, beeping and
+reserve-paused channels and sends the plain `14` in every case; it offers Clear Flag
+(`WorkType.AllowClearFlag`) for stopped, protected, paused, beeping, wait-timeout and
+reserve-paused channels, and Start (`WorkType.AllowStart`) on finished channels, including
+those that finished on a protection. Test time freezes while a
 channel is stopped; on Continue the total time carries on and the step timer restarts
 (observed). There is no separate pause command
 (pausing at a planned point is Reserve Pause, below).

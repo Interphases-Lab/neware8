@@ -23,6 +23,7 @@ from neware8.protocol import CONTROLLER_UNIT, Extended, Frame, FrameReader, Shor
 from neware8.steps import decode_program
 
 RUNNING, STOPPED, PROTECTED, FINISHED = 0x10, 0x20, 0x30, 0x00
+FINISHED_PROTECTED = 15 << 8  # extended work type 15: finished on a protection
 GUID = bytes(range(16))
 
 
@@ -362,7 +363,7 @@ class FakeController:
         request = msg.Start.from_payload(frame.payload)
         guid = request.guid
         selected = [self.channels[t.unit, c] for t in request.targets for c in t.channels]
-        if any(ch.armed or ch.work_type != FINISHED for ch in selected):
+        if any(ch.armed or ch.work_type not in (FINISHED, FINISHED_PROTECTED) for ch in selected):
             self.send(frame.answer(guid, result=1))
             return
         entries = b""
@@ -406,8 +407,10 @@ class FakeController:
         self.channels[unit, channel].work_type = PROTECTED
         self.channels[unit, channel].alarm = alarm
 
-    def finish(self, unit: int, channel: int) -> None:
-        self.channels[unit, channel].work_type = FINISHED
+    def finish_protected(self, unit: int, channel: int, alarm: int) -> None:
+        """End the test on a protection: extended work type 15 ("finish with protection")."""
+        self.channels[unit, channel].work_type = FINISHED_PROTECTED
+        self.channels[unit, channel].alarm = alarm
 
     def sent(self, extended: bool, command: int) -> list[Frame]:
         return [

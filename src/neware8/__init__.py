@@ -2,7 +2,7 @@
 
 from .alarms import AlarmInfo, alarm_info
 from .controller import ControllerInfo, UnitInfo
-from .client import Client
+from .client import CLEARABLE_STATES, FINISHED_STATES, Client
 from .history import HistorySink, StartedTest
 from .errors import (
     ConnectionLost,
@@ -26,6 +26,8 @@ from .models import (
 from .recipe import CompiledRecipe, Recipe
 
 __all__ = [
+    "CLEARABLE_STATES",
+    "FINISHED_STATES",
     "AlarmInfo",
     "alarm_info",
     "ControllerInfo",

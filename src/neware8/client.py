@@ -70,13 +70,20 @@ CONTINUABLE = {
     ChannelState.BEEP,
     ChannelState.RESERVED_PAUSE,
 }
-CLEARABLE = {
-    ChannelState.FINISHED,
-    ChannelState.STOPPED,
-    ChannelState.PROTECTED,
-    ChannelState.BEEP,
-    ChannelState.FINISHED_PROTECTED,
-}
+CLEARABLE_STATES = frozenset(
+    {
+        ChannelState.STOPPED,
+        ChannelState.PROTECTED,
+        ChannelState.PAUSED,
+        ChannelState.BEEP,
+        ChannelState.WAIT_TIMEOUT,
+        ChannelState.RESERVED_PAUSE,
+    }
+)
+"""The states Clear Flag ends a test in (WorkType.AllowClearFlag); never a finished channel."""
+FINISHED_STATES = frozenset({ChannelState.FINISHED, ChannelState.FINISHED_PROTECTED})
+"""The states a test has ended in; a start applies to both (WorkType.AllowStart), so a test that
+ended on a protection (finish_protect) leaves the channel startable, like a plain finish."""
 
 
 class Client:
@@ -693,10 +700,10 @@ class Client:
             raise StateError("physical channel is reserved by a start awaiting confirmation")
         if profile.address not in self.channels:
             raise StateError("channel is not in the controller's channel metadata")
-        if self._fresh(profile.address).state != ChannelState.FINISHED:
+        if self._fresh(profile.address).state not in FINISHED_STATES:
             raise StateError("start requires a finished channel")
         for address, other in self._statuses.items():
-            if address == profile.address or other.state == ChannelState.FINISHED:
+            if address == profile.address or other.state in FINISHED_STATES:
                 continue
             test = self._tests.get(address)
             configured = self._profiles.get(address)
@@ -973,8 +980,9 @@ class Client:
         keeping its TestID, step, cycle and counters. A channel showing an alarm (a protection
         stop) is only continued if `acknowledged_alarm` names that alarm code.
 
-        Completes when the controller acknowledges and, except for Clear Flag, a later status
-        of the same TestID shows the effect. If a continued test runs and is stopped again by
+        Completes when the controller acknowledges and a later status of the same TestID shows
+        the effect: stopped, running, the jump's step, or finished after Clear Flag (whose
+        alarm code may stay reported). If a continued test runs and is stopped again by
         a protection before a running status arrives, StateError names the new alarm. A
         missing acknowledgement or effect raises OperationUncertain and closes the connection.
         """
@@ -1028,11 +1036,6 @@ class Client:
                     raise OperationRejected(f"{operation.value} rejected: result {reply.result}")
                 if reply.payload != selection.to_payload()[:8]:
                     raise ProtocolError(f"control reply names other channels: {reply}")
-                if operation == Control.CLEAR_FLAG:
-                    logger.info(
-                        "Clear Flag acknowledged channel=%s test_id=%d", address, expected_test_id
-                    )
-                    return
                 async with asyncio.timeout(CONFIRM_TIMEOUT):
                     while True:
                         observed = await self.wait_status(address, after_ns=observed.received_at_ns)
@@ -1101,7 +1104,7 @@ class Client:
     @staticmethod
     def _check_control(operation: Control, status: ChannelStatus, step: int | None) -> None:
         if operation == Control.CLEAR_FLAG:
-            if status.state not in CLEARABLE:
+            if status.state not in CLEARABLE_STATES:
                 raise StateError(f"Clear Flag does not apply to a {status.state} channel")
             return
         if operation == Control.CONTINUE:
@@ -1115,6 +1118,8 @@ class Client:
 
     @staticmethod
     def _control_done(operation: Control, status: ChannelStatus, step: int | None) -> bool:
+        if operation == Control.CLEAR_FLAG:  # the finished channel keeps reporting its alarm
+            return status.state == ChannelState.FINISHED
         if status.alarm_code:
             return False
         if operation == Control.JUMP:

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from neware8 import ChannelState, Client, Control, Recipe, alarm_info
+from neware8 import ChannelState, Client, Control, Recipe, StateError, alarm_info
 from neware8.simulator import CAPACITY_UPPER_ALARM, SimulatedController
 from helpers import PROFILE, XML, MemorySink
 
@@ -101,11 +101,31 @@ async def test_capacity_protection_stops_the_channel_with_an_alarm(tmp_path):
     async with simulated(tmp_path, time_scale=100) as (client, _):
         recipe = Recipe(charge_xml(time_ms=3_600_000, capacity_mas=50))  # 10 s at 5 mA
         run = await client.start(recipe, ADDRESS)
-        status = await wait_state(client, run.test_id, ChannelState.PROTECTED)
+        status = await wait_state(client, run.test_id, ChannelState.BEEP)
 
     assert status.alarm_code == CAPACITY_UPPER_ALARM
     assert alarm_info(status.alarm_code).known
     assert 9.0 <= status.elapsed_s <= 11.0
+
+
+@synchronous
+async def test_clear_flag_ends_a_tripped_test_and_the_channel_starts_again(tmp_path):
+    async with simulated(tmp_path, time_scale=100) as (client, _):
+        recipe = Recipe(charge_xml(time_ms=3_600_000, capacity_mas=50))
+        tripped = await client.start(recipe, ADDRESS)
+        await wait_state(client, tripped.test_id, ChannelState.BEEP)
+        with pytest.raises(StateError, match="requires a running channel"):
+            await client.control(ADDRESS, Control.STOP, expected_test_id=tripped.test_id)
+
+        await client.control(ADDRESS, Control.CLEAR_FLAG, expected_test_id=tripped.test_id)
+        finished = client.snapshot.get(ADDRESS)
+        assert (finished.state, finished.test_id) == (ChannelState.FINISHED, tripped.test_id)
+        assert finished.alarm_code == CAPACITY_UPPER_ALARM  # the diagnostic stays reported
+        with pytest.raises(StateError, match="does not apply to a finish channel"):
+            await client.control(ADDRESS, Control.CLEAR_FLAG, expected_test_id=tripped.test_id)
+
+        again = await client.start(Recipe(charge_xml(time_ms=3_600_000)), ADDRESS)
+        await wait_state(client, again.test_id, ChannelState.RUNNING)
 
 
 @synchronous
