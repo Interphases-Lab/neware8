@@ -153,6 +153,42 @@ def test_controls_wait_for_the_state_change(tmp_path):
     run(check())
 
 
+def test_controls_of_different_channels_await_their_effects_together(tmp_path):
+    other = ChannelAddress(1, 2)
+
+    async def check():
+        async with connected(tmp_path) as (client, fake):
+            first = await client.start(Recipe(XML), ADDRESS)
+            second = await client.start(Recipe(XML), other)
+            await wait_state(client, ChannelState.RUNNING)
+            async with asyncio.timeout(5):
+                while client.snapshot.get(other).state != ChannelState.RUNNING:
+                    await client.wait_snapshot(after_revision=client.snapshot.revision, timeout=5)
+
+            fake.go_silent()  # no status shows any effect until uploads resume
+            stops = [
+                asyncio.create_task(
+                    client.control(ADDRESS, Control.STOP, expected_test_id=first.test_id)
+                ),
+                asyncio.create_task(
+                    client.control(other, Control.STOP, expected_test_id=second.test_id)
+                ),
+            ]
+            async with asyncio.timeout(5):  # both requests are sent while neither is confirmed
+                while len(fake.sent(False, Short.STOP)) < 2:
+                    await asyncio.sleep(0.01)
+            assert not any(stop.done() for stop in stops)
+            with pytest.raises(StateError, match="awaiting status confirmation"):
+                await client.control(ADDRESS, Control.CLEAR_FLAG, expected_test_id=first.test_id)
+
+            fake.resume_uploads()
+            await asyncio.gather(*stops)
+            assert client.snapshot.get(ADDRESS).state == ChannelState.STOPPED
+            assert client.snapshot.get(other).state == ChannelState.STOPPED
+
+    run(check())
+
+
 def test_rejected_stop_with_empty_reply(tmp_path):
     async def check():
         async with connected(tmp_path, reject={(False, Short.STOP): 1}) as (client, fake):
@@ -422,6 +458,24 @@ def test_a_test_that_finished_on_a_protection_leaves_the_channel_startable(tmp_p
             second = await client.start(Recipe(XML), ADDRESS)
             await wait_state(client, ChannelState.RUNNING)
             assert second.test_id != first.test_id
+
+    run(check())
+
+
+def test_a_protected_channel_does_not_block_starts_on_other_channels(tmp_path):
+    other = ChannelAddress(1, 2)
+
+    async def check():
+        async with connected(tmp_path) as (client, fake):
+            await client.start(Recipe(XML), ADDRESS)
+            await wait_state(client, ChannelState.RUNNING)
+            fake.protect(1, 1, alarm=501)
+            await wait_state(client, ChannelState.PROTECTED)
+            client.check_start(other)
+            started = await client.start(Recipe(XML), other)
+            assert started.address == other
+            protected = client.snapshot.get(ADDRESS)
+            assert (protected.state, protected.alarm_code) == (ChannelState.PROTECTED, 501)
 
     run(check())
 

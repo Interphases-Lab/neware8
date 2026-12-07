@@ -156,6 +156,7 @@ class Client:
         self._charge_ranges: dict[ChannelAddress, int | None] = {}  # of tests started here
         self._starting: set[ChannelAddress] = set()  # start in progress
         self._awaiting: dict[ChannelAddress, StartedTest] = {}  # started, not yet observed
+        self._confirming: set[ChannelAddress] = set()  # controls sent, effect not yet observed
         self._resume_token: int | None = None
         self._resume_acknowledged = False
         self._resume_strict = True  # explicit resume: only the requested batch is accepted
@@ -696,12 +697,18 @@ class Client:
         profile = self.profile(address)
         if profile.address in self._awaiting:
             raise StateError("channel start is awaiting status confirmation")
+        if profile.address in self._confirming:
+            raise StateError("a control of this channel is awaiting status confirmation")
         if any(p.physical_id == profile.physical_id for p in self._awaiting.values()):
             raise StateError("physical channel is reserved by a start awaiting confirmation")
         if profile.address not in self.channels:
             raise StateError("channel is not in the controller's channel metadata")
         if self._fresh(profile.address).state not in FINISHED_STATES:
             raise StateError("start requires a finished channel")
+        # The start sequence addresses only the target channels, and the manufacturer client's
+        # `WorkType.AllowStart` looks only at the target (code-derived), so the state, alarm or
+        # status age of other channels does not matter: only that no active test already uses
+        # the target's physical channel.
         for address, other in self._statuses.items():
             if address == profile.address or other.state in FINISHED_STATES:
                 continue
@@ -716,17 +723,14 @@ class Client:
             )
             if physical is None:
                 raise StateError("physical mapping of another active channel is not known")
-            self._fresh(address)
             if physical == profile.physical_id:
                 raise StateError("physical channel is already assigned to another active run")
-            if other.alarm_code or other.state not in (ChannelState.RUNNING, ChannelState.STOPPED):
-                raise StateError("another active channel has an unresolved state")
 
     def _check_idle(self) -> None:
         """All discovered channels freshly observed finished and alarm-free."""
         self._check_bound()
-        if self._awaiting:
-            raise StateError("channel starts are awaiting status confirmation")
+        if self._awaiting or self._confirming:
+            raise StateError("channel starts or controls are awaiting status confirmation")
         if not self.channels:
             raise StateError("complete channel discovery is required")
         for address in self.channels:
@@ -985,6 +989,10 @@ class Client:
         alarm code may stay reported). If a continued test runs and is stopped again by
         a protection before a running status arrives, StateError names the new alarm. A
         missing acknowledgement or effect raises OperationUncertain and closes the connection.
+
+        Only the request and its acknowledgement hold the client's operation lock. The wait
+        for the effect, up to an upload interval, does not, so controls of other channels
+        proceed meanwhile; this channel refuses other operations until its effect is seen.
         """
         operation = Control(operation)
         logger.info(
@@ -1009,6 +1017,8 @@ class Client:
         async with self._operation:
             if address in self._awaiting:
                 raise StateError("channel start is awaiting status confirmation")
+            if address in self._confirming:
+                raise StateError("a control of this channel is awaiting status confirmation")
             status = self._latest(address)
             if status.test_id != expected_test_id:
                 raise StateError("channel TestID changed")
@@ -1028,66 +1038,85 @@ class Client:
                     command, selection.to_payload(), unit=address.unit, extended=extended
                 )
             )
-            observed = status
-            try:
-                if reply.result:
-                    if reply.payload not in (b"", selection.to_payload()[:8]):
-                        raise ProtocolError(f"rejection names other channels: {reply}")
-                    raise OperationRejected(f"{operation.value} rejected: result {reply.result}")
-                if reply.payload != selection.to_payload()[:8]:
-                    raise ProtocolError(f"control reply names other channels: {reply}")
-                async with asyncio.timeout(CONFIRM_TIMEOUT):
-                    while True:
-                        observed = await self.wait_status(address, after_ns=observed.received_at_ns)
-                        if observed.test_id != expected_test_id:
-                            raise StateError("TestID changed during control")
-                        if self._control_done(operation, observed, destination_step):
-                            logger.info(
-                                "Control confirmed channel=%s operation=%s state=%s",
-                                address,
-                                operation,
-                                observed.state,
-                            )
-                            return
-                        if self._continued_then_stopped(operation, status, observed):
-                            break
-            except OperationRejected:
-                logger.warning(
-                    "Control rejected controller=%s channel=%s operation=%s",
-                    self.controller_host,
-                    address,
-                    operation,
-                )
-                raise
-            except BaseException as error:
-                logger.error(
-                    "Control outcome uncertain controller=%s channel=%s operation=%s "
-                    "last_state_raw=%d last_alarm=%d",
-                    self.controller_host,
-                    address,
-                    operation,
-                    observed.state_raw,
-                    observed.alarm_code,
-                    exc_info=True,
-                )
-                self._disconnect()
-                if isinstance(error, asyncio.CancelledError):
-                    raise
-                raise OperationUncertain("control effect could not be confirmed") from error
-            # Certain outcome: the test ran after Continue and stopped again.
+            self._confirming.add(address)
+        try:
+            await self._confirm_control(
+                address, operation, status, reply, selection, expected_test_id, destination_step
+            )
+        finally:
+            self._confirming.discard(address)
+
+    async def _confirm_control(  # noqa: PLR0913, PLR0917  # the state of one control
+        self,
+        address: ChannelAddress,
+        operation: Control,
+        status: ChannelStatus,
+        reply: Frame,
+        selection: msg.Selection,
+        expected_test_id: int,
+        destination_step: int | None,
+    ) -> None:
+        """Check a control's acknowledgement and wait, without the operation lock, for its effect."""
+        observed = status
+        try:
+            if reply.result:
+                if reply.payload not in (b"", selection.to_payload()[:8]):
+                    raise ProtocolError(f"rejection names other channels: {reply}")
+                raise OperationRejected(f"{operation.value} rejected: result {reply.result}")
+            if reply.payload != selection.to_payload()[:8]:
+                raise ProtocolError(f"control reply names other channels: {reply}")
+            async with asyncio.timeout(CONFIRM_TIMEOUT):
+                while True:
+                    observed = await self.wait_status(address, after_ns=observed.received_at_ns)
+                    if observed.test_id != expected_test_id:
+                        raise StateError("TestID changed during control")
+                    if self._control_done(operation, observed, destination_step):
+                        logger.info(
+                            "Control confirmed channel=%s operation=%s state=%s",
+                            address,
+                            operation,
+                            observed.state,
+                        )
+                        return
+                    if self._continued_then_stopped(operation, status, observed):
+                        break
+        except OperationRejected:
             logger.warning(
-                "Continued test stopped again channel=%s test_id=%d state=%s alarm=%d",
+                "Control rejected controller=%s channel=%s operation=%s",
+                self.controller_host,
                 address,
-                expected_test_id,
-                observed.state,
+                operation,
+            )
+            raise
+        except BaseException as error:
+            logger.error(
+                "Control outcome uncertain controller=%s channel=%s operation=%s "
+                "last_state_raw=%d last_alarm=%d",
+                self.controller_host,
+                address,
+                operation,
+                observed.state_raw,
                 observed.alarm_code,
+                exc_info=True,
             )
-            reason = (
-                f" on alarm {observed.alarm_code} ({alarm_info(observed.alarm_code).message})"
-                if observed.alarm_code
-                else ""
-            )
-            raise StateError(f"test continued, then stopped again ({observed.state}){reason}")
+            self._disconnect()
+            if isinstance(error, asyncio.CancelledError):
+                raise
+            raise OperationUncertain("control effect could not be confirmed") from error
+        # Certain outcome: the test ran after Continue and stopped again.
+        logger.warning(
+            "Continued test stopped again channel=%s test_id=%d state=%s alarm=%d",
+            address,
+            expected_test_id,
+            observed.state,
+            observed.alarm_code,
+        )
+        reason = (
+            f" on alarm {observed.alarm_code} ({alarm_info(observed.alarm_code).message})"
+            if observed.alarm_code
+            else ""
+        )
+        raise StateError(f"test continued, then stopped again ({observed.state}){reason}")
 
     @staticmethod
     def _continued_then_stopped(

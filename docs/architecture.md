@@ -32,7 +32,7 @@ are a stable API. neware8 keeps no measurement data; the application owns it.
 
 ## Exchanges
 
-One operation runs at a time (`Client._operation`) and one request is outstanding at a time.
+One operation's exchanges run at a time (`Client._operation`) and one request is outstanding at a time. A control (Stop, Continue, Clear Flag, Jump) holds the operation lock only for its request and acknowledgement; the wait for a status showing its effect, up to an upload interval, runs without it, so controls of several channels confirm together. Meanwhile that channel refuses other operations, and operations that need every channel idle are refused.
 `_exchange` sends a frame and waits for the reply with the same command and form, from the
 expected unit. A reply nobody asked for ends the session with `ProtocolError`. If a write's
 reply does not arrive within 20 s, the connection is closed and `OperationUncertain` is

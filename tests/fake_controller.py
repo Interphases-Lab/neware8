@@ -120,6 +120,10 @@ class FakeController:
         """Stop uploading without closing the socket, like a pulled network cable."""
         self._tasks[1].cancel()
 
+    def resume_uploads(self) -> None:
+        """Upload statuses again after `go_silent`."""
+        self._tasks[1] = asyncio.create_task(self._status_loop())
+
     def send(self, frame: Frame) -> None:
         assert self._writer is not None
         self._writer.write(frame.to_bytes())

@@ -39,7 +39,7 @@ rea_followup_20261106.md`).
 | Area | Known | Not known |
 |---|---|---|
 | Session | framing, ACKs, heartbeat period ~17 s | cold-start behaviour, the manufacturer server's default timeout |
-| Start | sequence, arming and confirm results | whether firmware un-arms a channel after a lost Confirm |
+| Start | sequence, arming and confirm results; the channel map and every later request name only the target channels, and `WorkType.AllowStart` looks only at the target | whether firmware un-arms a channel after a lost Confirm; whether the controller accepts a start while another channel is protected or stopped |
 | Download | fragmenting at 1000 bytes, result codes | multipart download on hardware |
 | History | record kinds, tokens as byte positions, resend from a token, reconnect skips in-flight batches (observed once), resend of unacknowledged batches | retention limits, file rollover, window size and resend interval on firmware, behaviour for an expired position on firmware |
 | Continue after protection | manufacturer client allows it (plain `14`); time freezes while stopped (observed) | firmware behaviour on a protected channel |
