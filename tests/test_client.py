@@ -258,7 +258,7 @@ def test_settings_and_information(tmp_path):
             started = await client.start(Recipe(XML), ADDRESS)
             assert started.test_id == 0xA8003001
             await wait_state(client, ChannelState.RUNNING)
-            with pytest.raises(StateError, match="finished and alarm-free"):
+            with pytest.raises(StateError, match="must be finished"):
                 await client.set_clock(datetime(2026, 10, 20, 12, 0, 0))
 
     run(check())

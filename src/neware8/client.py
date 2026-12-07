@@ -727,16 +727,19 @@ class Client:
                 raise StateError("physical channel is already assigned to another active run")
 
     def _check_idle(self) -> None:
-        """All discovered channels freshly observed finished and alarm-free."""
+        """All discovered channels freshly observed finished.
+
+        A finished channel keeps reporting the alarm its test ended on, and nothing clears it
+        short of a new test, so a retained alarm code does not count against the channel.
+        """
         self._check_bound()
         if self._awaiting or self._confirming:
             raise StateError("channel starts or controls are awaiting status confirmation")
         if not self.channels:
             raise StateError("complete channel discovery is required")
         for address in self.channels:
-            status = self._fresh(address)
-            if status.state != ChannelState.FINISHED or status.alarm_code:
-                raise StateError("all discovered channels must be finished and alarm-free")
+            if self._fresh(address).state not in FINISHED_STATES:
+                raise StateError("all discovered channels must be finished")
 
     def _check_bound(self) -> None:
         if not self.connected:
@@ -1336,7 +1339,7 @@ class Client:
     async def set_clock(self, local_time: datetime) -> None:
         """Set the controller clock to a naive local time (2000..2099, ms resolution).
 
-        All discovered channels must be freshly observed finished and alarm-free.
+        All discovered channels must be freshly observed finished; retained alarm codes are allowed.
         """
         payload = msg.rtc_payload(local_time)
         logger.info(

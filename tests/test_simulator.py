@@ -4,6 +4,7 @@ import asyncio
 import functools
 import itertools
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 import pytest
 
@@ -116,11 +117,14 @@ async def test_clear_flag_ends_a_tripped_test_and_the_channel_starts_again(tmp_p
         await wait_state(client, tripped.test_id, ChannelState.BEEP)
         with pytest.raises(StateError, match="requires a running channel"):
             await client.control(ADDRESS, Control.STOP, expected_test_id=tripped.test_id)
+        with pytest.raises(StateError, match="must be finished"):
+            await client.set_clock(datetime(2026, 10, 20, 12, 0, 0))
 
         await client.control(ADDRESS, Control.CLEAR_FLAG, expected_test_id=tripped.test_id)
         finished = client.snapshot.get(ADDRESS)
         assert (finished.state, finished.test_id) == (ChannelState.FINISHED, tripped.test_id)
         assert finished.alarm_code == CAPACITY_UPPER_ALARM  # the diagnostic stays reported
+        await client.set_clock(datetime(2026, 10, 20, 12, 0, 0))  # a retained alarm does not block
         with pytest.raises(StateError, match="does not apply to a finish channel"):
             await client.control(ADDRESS, Control.CLEAR_FLAG, expected_test_id=tripped.test_id)
 

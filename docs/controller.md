@@ -20,8 +20,10 @@ placeholder serial numbers. A firmware
 version query only reads information; firmware modification is not exposed.
 
 Clock and TestID changes require complete discovery and status within the configured
-number of upload intervals for **every discovered channel**, all finished and alarm-free.
-Paused, stopped, running, missing, stale and unknown channel states do not
+number of upload intervals for **every discovered channel**, all finished (`finish` or
+`finish_protect`). A finished channel keeps reporting the alarm its test ended on until a new
+test starts, so a retained alarm code does not block these settings. Paused, stopped,
+protected, beeping, running, missing, stale and unknown channel states do not
 satisfy this requirement. These checks include channels without an application
 profile. TestID seeds below any locally known run or status TestID are rejected;
 local observations alone cannot prove the device-wide maximum.
